@@ -20,6 +20,25 @@ ensure_svm_guard() {
     </dev/null >"$TS_DIR/log/svm_guard.out" 2>&1 &
 }
 
+# tproxy 类代理模块（Box / magic_v2ray 等）会插一组 `ip rule ... to <私有网段>
+# lookup main`（优先级 5025），把发往 192.168.0.0/16、100.64.0.0/10 的包强行
+# 交给 main 表。tailscaled 自己的规则是 `5270: from all lookup 52`，优先级更低，
+# 于是发往对端子网、乃至整个 tailnet 网段的包根本进不了隧道 —— 表现是
+# `tailscale status` 一切正常、`tailscale ping` 也通，但应用就是访问不了内网。
+#
+# 这里把 table 52 里出现的每个前缀，用更高优先级（4000）导回 52 表：
+#   - 动态枚举，所以对端 advertise 的子网换了也不用改代码；
+#   - 代理重启/换网会重刷它自己的规则，所以由 30 秒循环定期补齐；
+#   - 该前缀在 52 表里没有路由时，lookup 落空会继续走后面的规则，不破坏原行为。
+ensure_ts_rules() {
+  ip -4 route show table 52 2>/dev/null \
+    | awk '$1 ~ /^[0-9]/ {print $1}' \
+    | while read -r pfx; do
+        [ -n "$pfx" ] || continue
+        ip rule add to "$pfx" lookup 52 pref 4000 2>/dev/null
+      done
+}
+
 # 后台循环只挂一份。以前这段没有守卫：service.sh 每被调用一次（WebUI 重启、
 # 看门狗救活、手动执行、换控制面重启）就多挂一个 30 秒循环，实测在设备上攒到
 # 过 6 个 —— 6 份 ensure_svm_guard 各自每 30 秒跑一次，白烧 CPU。
@@ -46,6 +65,8 @@ if [ -z "$TS_RESTART_ONLY" ]; then
       while true; do
         # 模块描述由 update_desc.sh 自己的 watch 循环负责（见下方），这里只管看门狗
         ensure_svm_guard
+        # 代理模块可能重刷它的 ip rule，把隧道要用的前缀抢回 main 表
+        ensure_ts_rules
         n=$((n + 1))
         [ $((n % 60)) -eq 0 ] && sh "$MODDIR/ts_hosts.sh" --hosts >/dev/null 2>&1
         sleep 30

@@ -203,6 +203,28 @@ DNS 兜底（bootstrap-dns）随之全灭。
 状态页「网络诊断」可以一键查看：`ip route get 1.1.1.1`、现有默认路由、main 表、`/etc/resolv.conf`、
 DNS 系统属性、以及 ping 测试结果，排查时把这段输出发出来即可。
 
+### 已连接，但访问不了对端子网（被代理模块抢路由）
+
+现象：`tailscale status` 显示正常、`tailscale ping <对端>` 也能拿到 pong，但访问对端 advertise
+的网段（例如 `192.168.4.0/24`）一律超时，连对端的 tailnet IP 也不通。
+
+原因：Box / magic_v2ray 这类 tproxy 代理会插一组
+`ip rule ... to 192.168.0.0/16 lookup main`、`to 100.64.0.0/10 lookup main`（优先级 5025），
+而 tailscaled 自己的规则是 `5270: from all lookup 52`，优先级更低，永远轮不到 ——
+包于是从物理网卡直发出去，根本进不了隧道。`tailscale ping` 走 daemon 用户态、不经内核路由，
+所以看起来"连接一切正常"。
+
+模块每 30 秒会把 table 52 里出现的前缀用**更高优先级（4000）**导回 52 表，代理重启或换网后
+也会自动补回，无需手动干预。手动核对：
+
+```sh
+ip rule | grep '^4000'      # 应能看到 to 192.168.4.0/24 lookup 52 之类
+ip route get 192.168.4.1    # 应显示 dev tailscale0 table 52
+```
+
+如果对端本身不回包（本机规则正确但 `ping` 全丢），那是对端的事：检查它的 `ShieldsUp`、
+防火墙是否把 `tailscale0` 纳入 LAN 区域、以及 `net.ipv4.ip_forward` 与 SNAT。
+
 ### 其它常见问题
 
 - **切换控制服务器后登录报错**：设置页把 `TS_UP_ARGS` 设为 `--reset` 再登录一次（只需一次）
