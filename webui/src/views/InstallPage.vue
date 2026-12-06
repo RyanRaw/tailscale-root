@@ -56,17 +56,15 @@
               <span v-else class="text-base-content/40 text-sm">未检查</span>
             </div>
           </div>
-          <div class="setting-item">
+          <!-- 模块默认不再附带内置二进制，这一行只在有人自建带 bins/ 的 zip 时出现 -->
+          <div v-if="info.available" class="setting-item">
             <div class="setting-item-label">
               离线包
-              <span class="text-base-content/30 ml-1 text-xs">仅兜底</span>
+              <span class="text-base-content/30 ml-1 text-xs">可选</span>
             </div>
             <span class="text-sm">
-              <template v-if="info.available">
-                {{ info.bundle }}
-                <span class="text-base-content/40 text-xs ml-1">{{ info.arch }}</span>
-              </template>
-              <span v-else class="text-base-content/40">不可用（{{ reasonText }}）</span>
+              {{ info.bundle }}
+              <span class="text-base-content/40 text-xs ml-1">{{ info.arch }}</span>
             </span>
           </div>
           <div class="setting-item justify-end gap-2 flex-wrap" :style="displayLog.length ? 'border-bottom: none' : ''">
@@ -212,8 +210,8 @@
         </div>
       </div>
 
-      <!-- 兜底 -->
-      <div>
+      <!-- 兜底：只在模块自带 bins/ 时才有意义 -->
+      <div v-if="info.available">
         <div class="settings-section-label">兜底</div>
         <div class="settings-grid">
           <div class="setting-item">
@@ -288,15 +286,6 @@ const SOURCE_LABEL: Record<string, string> = {
   local: '本地文件',
   unknown: '来源未知',
 }
-
-const reasonText = computed(() => {
-  switch (info.value.reason) {
-    case 'missing': return '当前安装包不含二进制'
-    case 'incomplete': return '包内文件不完整'
-    case 'arch': return '架构未知'
-    default: return '当前安装包不含二进制'
-  }
-})
 
 const baseName = (p: string) => p.slice(p.lastIndexOf('/') + 1)
 

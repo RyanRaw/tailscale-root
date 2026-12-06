@@ -8,7 +8,9 @@ chmod 755 "$TS_DIR" "$TS_DIR/bin" "$TS_DIR/state" "$TS_DIR/log"
 # 整份变成 \0）时整份重建。每次开机都从模块目录刷新，升级后版本号自动跟上。
 cp -f "$MODDIR/module.prop" "$TS_DIR/module.prop.default" 2>/dev/null
 
-# Deploy the bundled binaries when missing or when the module shipped a new
-# bundle. This is a no-op (a few stats + one --version call) once installed,
-# so it does not affect boot time.
-sh "$MODDIR/install_bins.sh" >"$TS_DIR/log/install_bins.log" 2>&1
+# 发行包不再附带内置二进制（bins/），首次安装请用 WebUI 安装页在线安装或从本地
+# 文件装入。只有自建带 bins/ 的 zip 才需要这一步；没有 bins/ 时直接跳过，免得
+# 每次开机都在 install_bins.log 里留一行"无离线包"的错误。
+if [ -d "$MODDIR/bins" ]; then
+  sh "$MODDIR/install_bins.sh" >"$TS_DIR/log/install_bins.log" 2>&1
+fi
