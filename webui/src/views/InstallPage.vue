@@ -115,40 +115,18 @@
       <div>
         <div class="settings-section-label">安装其他版本</div>
         <div class="settings-grid">
+          <!-- 在线安装：三种写法合并成一个输入框，交给 install_version.sh 自己分辨 -->
           <div class="setting-item">
-            <div class="setting-item-label">指定版本</div>
+            <div class="setting-item-label">在线安装</div>
             <div class="flex items-center gap-2">
               <input
-                v-model="versionTag"
+                v-model="onlineSpec"
                 type="text"
-                class="input input-sm w-28"
-                placeholder="如 1.98.8"
+                class="input input-sm w-64"
+                placeholder="留空=最新 / 1.98.8 / 完整 tgz 链接"
                 :disabled="installing"
               />
-              <button
-                class="btn btn-sm"
-                :disabled="installing || !versionTag.trim()"
-                @click="runInstall('version')"
-              >
-                安装
-              </button>
-            </div>
-          </div>
-          <div class="setting-item">
-            <div class="setting-item-label">自定义 URL</div>
-            <div class="flex items-center gap-2">
-              <input
-                v-model="customUrl"
-                type="text"
-                class="input input-sm w-52"
-                placeholder="完整 .tgz 链接"
-                :disabled="installing"
-              />
-              <button
-                class="btn btn-sm"
-                :disabled="installing || !customUrl.trim()"
-                @click="runInstall('url')"
-              >
+              <button class="btn btn-sm" :disabled="installing" @click="runInstall('online')">
                 安装
               </button>
             </div>
@@ -205,7 +183,7 @@
             </button>
           </div>
           <div class="setting-item justify-end">
-            <span class="text-xs text-base-content/40">指定版本 / 文件装完会锁定，不会被「更新到最新」覆盖</span>
+            <span class="text-xs text-base-content/40">填版本号或 URL 装完会锁定，本地文件同样锁定，都不受「更新到最新」影响</span>
           </div>
         </div>
       </div>
@@ -257,8 +235,9 @@ const {
   await refresh()
 })
 
-const versionTag = ref('')
-const customUrl = ref('')
+// 在线安装的三种写法合成一个输入框：留空 = 最新，`1.98.8` = 指定版本，
+// `https://…tgz` = 自定义 URL。分辨工作交给 install_version.sh。
+const onlineSpec = ref('')
 const localPath = ref('')
 const localCli = ref('')
 const installing = ref(false)
@@ -378,13 +357,13 @@ const pollLog = async () => {
 }
 
 // 所有安装入口都走同一个脚本、同一个位置：这里只负责拼参数和收日志
-const runInstall = async (kind: 'latest' | 'version' | 'url' | 'local') => {
+const runInstall = async (kind: 'latest' | 'online' | 'local') => {
   if (installing.value) return
   let arg = ''
-  if (kind === 'version') arg = versionTag.value.trim()
-  if (kind === 'url') arg = customUrl.value.trim()
+  if (kind === 'online') arg = onlineSpec.value.trim()
   if (kind === 'local') arg = localPath.value.trim().replace(/'/g, '')
-  if (kind !== 'latest' && !arg) return
+  // 在线安装允许留空（= 更新到最新），本地文件必须给路径
+  if (kind === 'local' && !arg) return
 
   installing.value = true
   installLog.value = []
@@ -393,8 +372,11 @@ const runInstall = async (kind: 'latest' | 'version' | 'url' | 'local') => {
   let cmd = ''
   switch (kind) {
     case 'latest': cmd = `sh ${MODDIR}/install_version.sh --online`; break
-    case 'version': cmd = `sh ${MODDIR}/install_version.sh --online '${quoted}'`; break
-    case 'url': cmd = `sh ${MODDIR}/install_version.sh --online '${quoted}'`; break
+    case 'online':
+      cmd = arg
+        ? `sh ${MODDIR}/install_version.sh --online '${quoted}'`
+        : `sh ${MODDIR}/install_version.sh --online`
+      break
     case 'local': {
       const cli = localCli.value.trim().replace(/'/g, '')
       cmd = `sh ${MODDIR}/install_version.sh --local '${quoted}'` + (cli ? ` --cli '${cli}'` : '')
