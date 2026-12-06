@@ -26,7 +26,15 @@ ensure_svm_guard() {
 # 于是发往对端子网、乃至整个 tailnet 网段的包根本进不了隧道 —— 表现是
 # `tailscale status` 一切正常、`tailscale ping` 也通，但应用就是访问不了内网。
 #
-# 这里把 table 52 里出现的每个前缀，用更高优先级（4000）导回 52 表：
+# 这里把 table 52 里出现的每个前缀，用优先级 900 导回 52 表。
+#
+# 为什么是 900 而不是"随便比 5025 小"：Android 的 netd 还有两条更靠前的规则 ——
+#   1000: from all fwmark 0xff lookup <net>        （应用绑定了某个网络）
+#   1010: from all fwmark 0x40000000/0x40000000 lookup 100  （VPN 标记）
+# 代理以 VPN 方式运行时，所有应用的流量都带 0x40000000，直接进 table 100 走
+# xraytun；绑定网络的应用则带 0xff。优先级 4000 压不过它们（实测 mark 0xff 仍
+# 走 rmnet、mark 0x40000000 仍走 xraytun）。900 排在 1000/1010 之前，且不碰
+# 系统保留的 0..899，只对 table 52 里出现的前缀生效。
 #   - 动态枚举，所以对端 advertise 的子网换了也不用改代码；
 #   - 代理重启/换网会重刷它自己的规则，所以由 30 秒循环定期补齐；
 #   - 该前缀在 52 表里没有路由时，lookup 落空会继续走后面的规则，不破坏原行为。
@@ -35,7 +43,7 @@ ensure_ts_rules() {
     | awk '$1 ~ /^[0-9]/ {print $1}' \
     | while read -r pfx; do
         [ -n "$pfx" ] || continue
-        ip rule add to "$pfx" lookup 52 pref 4000 2>/dev/null
+        ip rule add to "$pfx" lookup 52 pref 900 2>/dev/null
       done
 }
 
