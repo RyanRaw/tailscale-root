@@ -20,25 +20,39 @@ ensure_svm_guard() {
     </dev/null >"$TS_DIR/log/svm_guard.out" 2>&1 &
 }
 
-# 后台守护只在首次启动挂一次。换控制面后本脚本会以 TS_RESTART_ONLY=1 再跑一次
-# 用来重启 daemon（见下面的控制面分支），那时这些循环已经在跑，重复挂只会多出
-# 几份 update_desc / net_probe 循环。
+# 后台循环只挂一份。以前这段没有守卫：service.sh 每被调用一次（WebUI 重启、
+# 看门狗救活、手动执行、换控制面重启）就多挂一个 30 秒循环，实测在设备上攒到
+# 过 6 个 —— 6 份 ensure_svm_guard 各自每 30 秒跑一次，白烧 CPU。
+# 现在用 pidfile + cmdline 校验去重，只有确实没有活着的循环时才新建。
+# 换控制面后本脚本会以 TS_RESTART_ONLY=1 再跑一次（见下面的控制面分支），
+# 那种情况本来就不该再挂循环。
 if [ -z "$TS_RESTART_ONLY" ]; then
   # Update module description in background (every 30s).
   # /data/host is refreshed by ts_netwatch.sh on netlink route/address events;
   # this loop only keeps a slow safety net (every 60 rounds ≈ 30 min) in case the
   # watcher dies and the file would otherwise keep a stale address forever.
-  (
-    sleep 8
-    n=0
-    while true; do
-      # 模块描述由 update_desc.sh 自己的 watch 循环负责（见下方），这里只管看门狗
-      ensure_svm_guard
-      n=$((n + 1))
-      [ $((n % 60)) -eq 0 ] && sh "$MODDIR/ts_hosts.sh" --hosts >/dev/null 2>&1
-      sleep 30
-    done
-  ) </dev/null >/dev/null 2>&1 &
+  loop_pid=$(cat "$TS_DIR/service_loop.pid" 2>/dev/null)
+  loop_alive=0
+  if [ -n "$loop_pid" ] && [ "$loop_pid" != "$$" ] && kill -0 "$loop_pid" 2>/dev/null; then
+    case "$(tr '\0' ' ' <"/proc/$loop_pid/cmdline" 2>/dev/null)" in
+      *"$MODDIR/service.sh"*) loop_alive=1 ;;
+    esac
+  fi
+  if [ "$loop_alive" = "0" ]; then
+    rm -f "$TS_DIR/service_loop.pid"
+    (
+      sleep 8
+      n=0
+      while true; do
+        # 模块描述由 update_desc.sh 自己的 watch 循环负责（见下方），这里只管看门狗
+        ensure_svm_guard
+        n=$((n + 1))
+        [ $((n % 60)) -eq 0 ] && sh "$MODDIR/ts_hosts.sh" --hosts >/dev/null 2>&1
+        sleep 30
+      done
+    ) </dev/null >/dev/null 2>&1 &
+    echo $! > "$TS_DIR/service_loop.pid"
+  fi
 
   # Event driven re-resolve: netlink tells us the moment the uplink changes.
   if ! pgrep -f "$MODDIR/ts_netwatch.sh" >/dev/null 2>&1; then
