@@ -48,7 +48,7 @@
 | --- | --- |
 | 状态 | 查看连接状态 / 账号 / 节点数；启动、停止、重启守护进程（含当前运行的二进制路径）；获取登录链接（拿到后自动用默认浏览器打开）；断开、登出；网络诊断快照；Box Guard 状态 |
 | 节点 | 查看所有节点、测延迟 |
-| 安装 | 当前版本 / 来源 / 是否锁定；检查更新 + 更新到最新；装指定版本、自定义 URL、本地文件（可扫描设备文件） |
+| 安装 | 当前版本 / 来源 / 是否锁定；检查更新 + 更新到最新；在线安装（留空=最新、填版本号或 `.tgz` 链接）；本地文件（可扫描设备文件） |
 | 日志 | 6 类来源（守护进程 / 网络诊断 / 登录 / 看门狗 / DNS / 二进制部署）；跟随刷新、清空当前日志 |
 | 设置 | 主题；`TS_PROXY`、`TS_PORT`、`TS_HOSTNAME`、`TS_WAKELOCK`、`TS_ROUTE_GUARD`、`TS_TUN`、`TS_EXTRA_ARGS`、`TS_LOGIN_SERVER`、`TS_AUTHKEY`、`TS_UP_ARGS`、`TS_DNS`、`TS_LOGLEVEL`；保存即自动重启守护进程 |
 
@@ -134,7 +134,7 @@ WebUI 日志页右上角可以切换日志源：守护进程 / 网络诊断 / �
 
 | 入口 | 做什么 | 装完锁定？ |
 | --- | --- | --- |
-| 更新到最新 | 从 GitHub 取最新稳定版（安装页那个按钮） | 否 |
+| 更新到最新 | 从官方下载源（pkgs.tailscale.com/stable）取当前真的能下到的稳定版（安装页那个按钮） | 否 |
 | 在线安装 | 一个输入框，留空即最新；填 `1.98.8` 装指定版本；填完整 `.tgz` 链接就从该地址装 | 填了值即**是** |
 | 本地文件 | 单个 `tailscaled`、目录、官方 `.tgz` | **是** |
 | 用离线包重装 | 仅当 zip 自带 `bins/` 时出现 | 否（覆盖并解锁） |
@@ -156,6 +156,7 @@ WebUI 日志页右上角可以切换日志源：守护进程 / 网络诊断 / �
 
 ```sh
 sh /data/adb/modules/tailscale_root/install_version.sh --online          # 更新到最新
+sh /data/adb/modules/tailscale_root/install_version.sh --latest          # 只打印最新可下载版本
 sh /data/adb/modules/tailscale_root/install_version.sh --online 1.98.8   # 指定版本（锁定）
 sh /data/adb/modules/tailscale_root/install_version.sh --local /sdcard/Download/tailscaled
 sh /data/adb/modules/tailscale_root/install_version.sh --pin off         # 解除锁定

@@ -324,12 +324,10 @@ const sourceLabel = computed(() => SOURCE_LABEL[info.value.source] || '')
 const checkLatest = async () => {
   checking.value = true
   try {
-    let r = await exec('curl -sL --max-time 10 https://api.github.com/repos/tailscale/tailscale/releases/latest | grep \'"tag_name"\' | head -1')
-    let m = r.stdout.match(/"v?([0-9.]+)"/)
-    if (!m) {
-      r = await exec('curl -sL --max-time 10 -x http://127.0.0.1:7890 --http1.1 https://api.github.com/repos/tailscale/tailscale/releases/latest | grep \'"tag_name"\' | head -1')
-      m = r.stdout.match(/"v?([0-9.]+)"/)
-    }
+    // 版本来源统一交给 install_version.sh：以官方下载源里"真的能下到"的版本为准。
+    // GitHub release 的 tag 会先于二进制包发布，按 tag 拼下载地址会 404。
+    const r = await exec(`sh ${MODDIR}/install_version.sh --latest 2>/dev/null`)
+    const m = r.stdout.trim().match(/^v?([0-9]+(?:\.[0-9]+)+)$/)
     latestVersion.value = m ? m[1] : ''
   } finally {
     checking.value = false

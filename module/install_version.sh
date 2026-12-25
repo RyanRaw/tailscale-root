@@ -4,7 +4,8 @@
 # 本模块只维护**一份** tailscaled / tailscale（$TS_DIR/bin），不区分内置、在线、
 # 本地来源 —— 三个入口最终都写同一个位置，来源只作为信息记在 bin/.installed 里。
 #
-#   sh install_version.sh --online                  装 GitHub 上最新的稳定版
+#   sh install_version.sh --latest                  只打印当前可下载的最新稳定版号
+#   sh install_version.sh --online                  装官方下载源上最新的稳定版
 #   sh install_version.sh --online 1.98.8           装指定版本（并锁定）
 #   sh install_version.sh --online https://…tgz     装任意 URL 的官方包（并锁定）
 #   sh install_version.sh --local /sdcard/Download/tailscaled
@@ -32,6 +33,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --online) MODE=online; shift; case "$1" in ""|--*) ;; *) ARG="$1"; shift ;; esac ;;
     --local)  MODE=local;  shift; ARG="$1"; shift ;;
+    --latest) MODE=latest; shift ;;
     --cli)    shift; CLI_SRC="$1"; shift ;;
     --pin)    shift; PIN_ONLY="$1"; shift ;;
     *)        [ -z "$ARG" ] && ARG="$1"; shift ;;
@@ -50,6 +52,25 @@ detect_arch() {
   esac
 }
 ARCH=$(detect_arch)
+
+# 官方稳定版下载索引。不能用 GitHub release 的 tag 当"最新版"：tag 会先打出来，
+# 二进制包往往晚几天才同步到 stable 目录 —— 实测 v1.106.7 的 tag 已在 GitHub 上，
+# 但 stable 索引里只有 1.106.6，按 tag 拼出来的 tarball 直接 404，于是"更新到
+# 最新"永远失败。所以以 stable 索引页里列出的、本机架构对应的那个包为准。
+STABLE_INDEX="https://pkgs.tailscale.com/stable/"
+latest_downloadable() {
+  v=$(curl -sL --max-time 15 "$STABLE_INDEX" 2>/dev/null \
+      | grep -oE "tailscale_[0-9]+\\.[0-9]+\\.[0-9]+_${ARCH}\\.tgz" \
+      | sed -e "s/^tailscale_//" -e "s/_${ARCH}\\.tgz\$//" | sort -u \
+      | awk -F. '{printf "%06d%06d%06d %s\n", $1, $2, $3, $0}' | sort -n | tail -1 | cut -d" " -f2)
+  if [ -z "$v" ]; then
+    v=$(curl -sL --max-time 15 -x http://127.0.0.1:7890 --http1.1 "$STABLE_INDEX" 2>/dev/null \
+        | grep -oE "tailscale_[0-9]+\\.[0-9]+\\.[0-9]+_${ARCH}\\.tgz" \
+        | sed -e "s/^tailscale_//" -e "s/_${ARCH}\\.tgz\$//" | sort -u \
+        | awk -F. '{printf "%06d%06d%06d %s\n", $1, $2, $3, $0}' | sort -n | tail -1 | cut -d" " -f2)
+  fi
+  printf '%s' "$v"
+}
 
 write_state() { # version source origin pinned
   mkdir -p "$BIN_DIR" 2>/dev/null
@@ -85,7 +106,15 @@ if [ -n "$PIN_ONLY" ]; then
   exit 0
 fi
 
-[ -n "$MODE" ] || { say "✗ 用法: install_version.sh --online [版本|URL] | --local <路径> [--cli <路径>] | --pin on|off"; exit 2; }
+[ -n "$MODE" ] || { say "✗ 用法: install_version.sh --online [版本|URL] | --latest | --local <路径> [--cli <路径>] | --pin on|off"; exit 2; }
+
+# ---- 只打印最新可下载版本（供 WebUI 的"检查更新"）--------------------------
+if [ "$MODE" = "latest" ]; then
+  LATEST=$(latest_downloadable)
+  [ -n "$LATEST" ] || { say "✗ 拿不到最新版本号（网络不通？）"; exit 4; }
+  say "$LATEST"
+  exit 0
+fi
 
 # ---- 决定要装什么、从哪里装、装完 pin 成什么 -------------------------------
 WANT_PIN=1        # 显式指定版本 → 默认锁定
@@ -95,8 +124,7 @@ case "$MODE" in
   online)
     case "$ARG" in
       "")
-        LATEST=$(curl -sL --max-time 15 https://api.github.com/repos/tailscale/tailscale/releases/latest 2>/dev/null | grep '"tag_name"' | head -1 | sed -e 's/.*"v\{0,1\}\([0-9.]*\)".*/\1/')
-        [ -n "$LATEST" ] || LATEST=$(curl -sL --max-time 15 -x http://127.0.0.1:7890 --http1.1 https://api.github.com/repos/tailscale/tailscale/releases/latest 2>/dev/null | grep '"tag_name"' | head -1 | sed -e 's/.*"v\{0,1\}\([0-9.]*\)".*/\1/')
+        LATEST=$(latest_downloadable)
         [ -n "$LATEST" ] || { say "✗ 拿不到最新版本号（网络不通？）"; exit 4; }
         say "最新版本: $LATEST"
         VER="$LATEST"
@@ -145,11 +173,14 @@ cleanup() {
 if [ "$MODE" = "online" ]; then
   say "下载: $URL"
   rm -f "$TMP_TGZ"
-  if ! curl -fL --max-time 180 -o "$TMP_TGZ" "$URL" 2>&1 | tail -2; then
-    say "直连失败，改走本机代理重试…"
+  HTTP=$(curl -fsSL --max-time 180 -w '%{http_code}' -o "$TMP_TGZ" "$URL" 2>/dev/null)
+  if [ $? -ne 0 ]; then
+    say "直连失败（HTTP ${HTTP:-无响应}），改走本机代理重试…"
     rm -f "$TMP_TGZ"
-    if ! curl -fL --max-time 180 -x http://127.0.0.1:7890 --http1.1 -o "$TMP_TGZ" "$URL" 2>&1 | tail -2; then
-      say "✗ 下载失败（$URL）"
+    HTTP=$(curl -fsSL --max-time 180 -w '%{http_code}' -x http://127.0.0.1:7890 --http1.1 -o "$TMP_TGZ" "$URL" 2>/dev/null)
+    if [ $? -ne 0 ]; then
+      say "✗ 下载失败（HTTP ${HTTP:-无响应}）: $URL"
+      [ "$HTTP" = "404" ] && say "  该版本在官方下载源上不存在（可能尚未发布或已下架）"
       exit 4
     fi
   fi
